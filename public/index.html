@@ -87,6 +87,8 @@
   .box textarea, .box input[type=text], .box select { width: 100%; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 15px; }
   .box textarea { min-height: 110px; resize: vertical; }
   .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags button { background: #3b1d4a; color: #f5b8ff; border: 1px solid #6b3a80; padding: 6px 10px; border-radius: 999px; font-size: 13px; }
   .btns button, .pick { background: var(--panel2); border: 1px solid var(--line); padding: 8px 12px; border-radius: 10px; font-size: 14px; }
   .pick { display: inline-block; cursor: pointer; }
   .primary { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff; font-weight: 600; }
@@ -151,7 +153,21 @@
       </div>
       <div id="vAiBox">
         <textarea id="vScript" placeholder="यहाँ स्क्रिप्ट लेख्नुहोस्। वा विषय मात्र लेखेर '✍️ AI स्क्रिप्ट' थिच्नुहोस्।"></textarea>
-        <div class="hint">eleven_v3 मा [excited], [whispers] जस्ता ट्याग राखेर भाव थप्न मिल्छ।</div>
+        <div class="hint">भाव थप्न: जहाँ भाव फेर्ने हो त्यहाँ कर्सर राखेर तलको ट्याग थिच्नुहोस्।</div>
+        <div class="tags" id="vTags">
+          <button data-t="excited">🤩 excited</button>
+          <button data-t="energetic">⚡ energetic</button>
+          <button data-t="happy">😄 happy</button>
+          <button data-t="short pause">⏸️ pause</button>
+          <button data-t="thoughtful">🤔 thoughtful</button>
+          <button data-t="whispers">🤫 whispers</button>
+          <button data-t="laughs">😂 laughs</button>
+          <button data-t="shouting">📢 shouting</button>
+        </div>
+        <div class="btns">
+          <button id="vClean">🧹 स्क्रिप्ट सफा गर्ने</button>
+          <button id="vCopy">📋 ElevenLabs का लागि copy</button>
+        </div>
         <select id="vVoice"></select>
         <div class="btns">
           <button id="vWrite">✍️ AI स्क्रिप्ट</button>
@@ -579,12 +595,39 @@ $("vWrite").onclick = async (e) => {
     const data = await api("/api/chat", {
       message: `यो विषयमा ३०–४० सेकेन्डको ठाडो (Reels/Shorts) भिडियोको नेपाली भ्वाइसओभर स्क्रिप्ट लेखिदेऊ: "${topic}"। ` +
         "पहिलो वाक्य ध्यान तान्ने hook होस्। छोटा, जोसिला वाक्य। अन्त्यमा follow/subscribe गर्न आग्रह। " +
-        "शीर्षक, emoji, दृश्य निर्देशन वा व्याख्या नलेख, बोल्ने कुरा मात्र देऊ।",
+        "भाव देखाउन वाक्यअघि अंग्रेजी ट्याग राख: [excited] (खास क्षण), [energetic] (सामान्य जोस), [happy], [short pause]। " +
+        "सुरु र अन्त्य [energetic], छक्का/जित जस्ता क्षणमा [excited]। " +
+        "नम्बर, सेकेन्ड, उद्धरण चिन्ह, शीर्षक, emoji, दृश्य निर्देशन वा व्याख्या नलेख, बोल्ने कुरा र ट्याग मात्र देऊ।",
       history: [],
     });
-    $("vScript").value = data.reply.replace(/[*#]/g, "").trim();
+    $("vScript").value = cleanScript(data.reply.replace(/[*#]/g, ""));
   } catch (err) { alert(err.message); }
   e.target.disabled = false; e.target.textContent = "✍️ AI स्क्रिप्ट";
+};
+
+// भाव ट्याग: कर्सर भएको ठाउँमा [tag] हाल्ने
+$("vTags").querySelectorAll("button").forEach(b => b.onclick = () => {
+  const ta = $("vScript"), tag = `[${b.dataset.t}] `;
+  const st = ta.selectionStart ?? ta.value.length, en = ta.selectionEnd ?? st;
+  ta.value = ta.value.slice(0, st) + tag + ta.value.slice(en);
+  ta.focus(); ta.selectionStart = ta.selectionEnd = st + tag.length;
+});
+// नम्बर, (४.५ से) जस्ता समय, र उद्धरण चिन्ह हटाउने
+function cleanScript(t) {
+  return t
+    .replace(/[(（][^)）]*?(से|सेकेन्ड|sec|s)\s*[)）]/gi, " ")
+    .replace(/(^|\s)[0-9०-९]+[.)]\s+/g, "$1")
+    .replace(/["“”'‘’«»]/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .trim();
+}
+$("vClean").onclick = () => { $("vScript").value = cleanScript($("vScript").value); };
+$("vCopy").onclick = async () => {
+  const t = cleanScript($("vScript").value);
+  if (!t) return alert("पहिले स्क्रिप्ट लेख्नुहोस्।");
+  try { await navigator.clipboard.writeText(t); alert("Copy भयो! अब ElevenLabs app मा paste गर्नुहोस्।"); }
+  catch { $("vScript").select(); alert("लामो थिचेर Copy गर्नुहोस्।"); }
 };
 
 // AI आवाज बनाउने
