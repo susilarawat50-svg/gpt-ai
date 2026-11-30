@@ -391,8 +391,7 @@ function md(text) {
     blocks.push("<pre><code>" + code + "</code></pre>"); return "\u0000" + (blocks.length - 1) + "\u0000";
   });
   s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>")
-       .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-       .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:#7dd3fc">$1</a>');
+       .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   const out = []; let list = null;
   for (const line of s.split("\n")) {
     const ul = /^\s*[-*•]\s+(.*)/.exec(line), ol = /^\s*\d+[.)]\s+(.*)/.exec(line), h = /^#{1,4}\s+(.*)/.exec(line);
@@ -483,9 +482,8 @@ async function doChat(text, img, t) {
   t.remove();
   const d = bubble("model");
   d.innerHTML = md(data.reply);
-  const body = data.reply.split("\n\n🔎")[0];
   const items = [
-    btn("🔊 सुन्नुहोस्", (e) => { e.target.disabled = true; speak(body, d); }),
+    btn("🔊 सुन्नुहोस्", (e) => { e.target.disabled = true; speak(data.reply, d); }),
     btn("📋 Copy", (e) => { navigator.clipboard?.writeText(data.reply); e.target.textContent = "✅ Copy भयो"; })
   ];
   // जवाफमा HTML कोड छ भने: हेर्ने र डाउनलोड गर्ने बटन
@@ -503,7 +501,7 @@ async function doChat(text, img, t) {
   } else if (data.reply.length > 60) {
     // जवाफलाई सिधै भिडियो स्क्रिप्ट बनाउने
     items.push(btn("🎬 यसबाट भिडियो", () => {
-      $("vScript").value = cleanScript(body.replace(/```[\s\S]*?```/g, " ").replace(/[*#>`]/g, ""));
+      $("vScript").value = cleanScript(data.reply.replace(/```[\s\S]*?```/g, " ").replace(/[*#>`]/g, ""));
       setMode("video");
       $("vStyle").querySelector('[data-v="hype"]')?.click();
       window.scrollTo(0, 0);
@@ -511,7 +509,7 @@ async function doChat(text, img, t) {
   }
   actions(d, ...items);
   history.push({ role: "user", text: text || "[फोटो पठाइयो]" }, { role: "model", text: data.reply });
-  if (autoSpeak) speak(body, d);
+  if (autoSpeak) speak(data.reply, d);
   scrollDown();
 }
 
