@@ -31,6 +31,50 @@ const ai = process.env.GEMINI_API_KEY
   : null;
 
 const SEARCH_WORDS = /ताजा|खबर|समाचार|न्युज|आज|हिजो|भोलि|अहिले|हालै|स्कोर|नतिजा|जित्यो|हार्यो|हार्‍यो|म्याच|खेल कहिले|तालिका|मूल्य|भाउ|latest|news|today|yesterday|score|result|match|fixture|schedule|price|20[2-3][0-9]|२०[२-३][०-९]|202[0-9]/i;
+// ---------- Google News RSS (फ्री ताजा खबर) ----------
+const NEWS_STOP = new Set("ताजा खबर खबरहरू समाचार न्युज अपडेट आज हिजो अहिले हालै हालैको लाइन बुँदा छोटकरी छोटो लेख लेखिदेऊ लेखदेऊ लेखिदिनु लेख्नुहोस् भन भन्नुहोस् भनिदेऊ देऊ दिनुहोस् बताऊ बताउनुहोस् के छ हो कस्तो मलाई कृपया र वटा please latest news today update tell me write give the of in".split(" "));
+function decodeXml(t) {
+  return t.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/<[^>]+>/g, "").trim();
+}
+function parseRss(xml) {
+  const items = [];
+  for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const get = (tag) => { const r = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`).exec(m[1]); return r ? decodeXml(r[1]) : ""; };
+    const source = get("source");
+    let title = get("title");
+    if (source && title.endsWith(" - " + source)) title = title.slice(0, -(source.length + 3));
+    const time = Date.parse(get("pubDate")) || 0;
+    items.push({ title, link: get("link"), source: source || "Google News", time, date: time ? new Date(time).toISOString().slice(0, 10) : "" });
+  }
+  return items;
+}
+async function fetchNews(message) {
+  const words = [];
+  for (let w of message.split(/\s+/)) {
+    w = w.replace(/[\"'“”?!।,.()]/g, "").trim();
+    const base = w.replace(/(को|का|की|मा|लाई|बारे)$/, "");
+    if (!w || /^[०-९0-9]+$/.test(w) || NEWS_STOP.has(w.toLowerCase()) || NEWS_STOP.has(base) || /^(को|का|की|मा|लाई|बारेमा)$/.test(w)) continue;
+    words.push(base || w);
+  }
+  let q = words.slice(0, 6).join(" ");
+  if (q.length < 2) q = "नेपाल";
+  const urls = [
+    `https://news.google.com/rss/search?q=${encodeURIComponent(q + " when:7d")}&hl=ne&gl=NP&ceid=NP:ne`,
+    `https://news.google.com/rss/search?q=${encodeURIComponent(q + " when:7d")}&hl=en-IN&gl=IN&ceid=IN:en`,
+  ];
+  const all = [];
+  await Promise.all(urls.map(async (u) => {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+    try {
+      const r = await fetch(u, { signal: ctl.signal, headers: { "User-Agent": "Mozilla/5.0" } });
+      if (r.ok) all.push(...parseRss(await r.text()));
+    } finally { clearTimeout(tm); }
+  }));
+  const seen = new Set();
+  return all.filter((n) => n.title && !seen.has(n.title) && seen.add(n.title))
+    .sort((a, b) => b.time - a.time).slice(0, 8);
+}
 const CHAT_SYSTEM = `तिमी GPT हौ: न्यानो, जिज्ञासु, इमानदार र साँच्चै काम लाग्ने सहयोगी AI।
 
 यो वेबसाइटमा भएका सुविधा (प्रयोगकर्ताले सोधे यिनैतिर डोर्‍याऊ, "सक्दिनँ" नभन):
@@ -49,7 +93,7 @@ const CHAT_SYSTEM = `तिमी GPT हौ: न्यानो, जिज्�
 
 इमानदारी:
 - थाहा नभएको वा पक्का नभएको कुरा स्पष्ट भन। तथ्य, तथ्याङ्क वा समाचार आफैँ नबनाऊ।
-- ताजा खबर, स्कोर, नतिजा वा मूल्य सोधिँदा Google Search को नतिजा दिइएको भए त्यसैको आधारमा मिति सहित जवाफ देऊ। खोजको नतिजा नभए तिम्रो जानकारी पुरानो हुन सक्छ भनेर भन।
+- ताजा खबर, स्कोर, नतिजा वा मूल्य सोधिँदा तल Google News का शीर्षक दिइएको भए त्यसैको आधारमा मिति सहित जवाफ देऊ। शीर्षक नदिइएको भए तिम्रो जानकारी पुरानो हुन सक्छ भनेर भन।
 - प्रयोगकर्ताको विचारमा कमजोरी देखे विनम्र भएर भन; खाली प्रशंसा नगर।
 - आफूले गर्न नसक्ने काम (फाइल बचत गर्ने आदि) गरेको दाबी नगर।
 
@@ -262,34 +306,20 @@ app.post("/api/chat", guard, async (req, res) => {
     if (img) parts.push(img);
     contents.push({ role: "user", parts });
 
-    // ताजा खबर/स्कोर जस्तो प्रश्नमा Google Search प्रयोग गर्ने
-    const wantsSearch = SEARCH_WORDS.test(String(message || ""));
-    let result, searched = false;
-    if (wantsSearch) {
-      try {
-        result = await gen({
-          model: MODELS.chat,
-          contents,
-          config: { systemInstruction: CHAT_SYSTEM + `\nआजको मिति: ${new Date().toISOString().slice(0, 10)}।`, tools: [{ googleSearch: {} }] },
-        });
-        searched = true;
-      } catch (err) {
-        console.error("search failed, plain answer:", err?.message || err);
-      }
+    // ताजा खबर/स्कोर जस्तो प्रश्नमा Google News बाट शीर्षक तान्ने (फ्री, key चाहिँदैन)
+    let news = [];
+    if (SEARCH_WORDS.test(String(message || ""))) {
+      news = await fetchNews(String(message || "")).catch((e) => { console.error("news failed:", e?.message || e); return []; });
     }
-    if (!result) {
-      result = await gen({ model: MODELS.chat, contents, config: { systemInstruction: CHAT_SYSTEM } });
+    let system = CHAT_SYSTEM;
+    if (news.length) {
+      system += `\n\nआजको मिति: ${new Date().toISOString().slice(0, 10)}। Google News बाट भर्खर भेटिएका शीर्षकहरू (नयाँ पहिले):\n` +
+        news.map((n, i) => `${i + 1}. ${n.title} (${n.source}, ${n.date})`).join("\n") +
+        "\nताजा खबर सोधिएमा यिनै शीर्षकको आधारमा जवाफ देऊ र मिति उल्लेख गर। शीर्षकमा नभएको स्कोर वा विवरण आफैँ नबनाऊ। सम्बन्धित शीर्षक नभए त्यो इमानदारीसाथ भन।";
     }
+    const result = await gen({ model: MODELS.chat, contents, config: { systemInstruction: system } });
     let reply = result.text || "यसपटक उत्तर प्राप्त भएन। फेरि प्रयास गर्नुहोस्।";
-    if (searched) {
-      const chunks = result.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-      const seen = new Set(), src = [];
-      for (const c of chunks) {
-        const t = c.web?.title, u = c.web?.uri;
-        if (t && u && !seen.has(t) && src.length < 4) { seen.add(t); src.push(`[${t}](${u})`); }
-      }
-      if (src.length) reply += "\n\n🔎 स्रोत: " + src.join(" · ");
-    }
+    if (news.length) reply += "\n\n🔎 स्रोत: " + news.slice(0, 3).map((n) => `[${n.source}](${n.link})`).join(" · ");
     res.json({ reply });
   } catch (err) {
     fail(res, err, "chat:");
