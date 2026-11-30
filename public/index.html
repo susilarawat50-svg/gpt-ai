@@ -198,6 +198,7 @@
       <div class="seg" id="vStyle">
         <button data-v="photo" class="on">📸 फोटो शैली</button>
         <button data-v="explainer">📝 सेतो explainer</button>
+        <button data-v="hype">🔥 बबाल पोस्टर</button>
       </div>
       <div class="hint" id="vStyleHint">फोटो पूरै स्क्रिनमा, तल सबटाइटल।</div>
       <input type="text" id="vTitle" placeholder="माथि देखिने शीर्षक (जस्तै: NPL ताजा खबर 🔥)">
@@ -481,10 +482,32 @@ async function doChat(text, img, t) {
   t.remove();
   const d = bubble("model");
   d.innerHTML = md(data.reply);
-  actions(d,
+  const items = [
     btn("🔊 सुन्नुहोस्", (e) => { e.target.disabled = true; speak(data.reply, d); }),
     btn("📋 Copy", (e) => { navigator.clipboard?.writeText(data.reply); e.target.textContent = "✅ Copy भयो"; })
-  );
+  ];
+  // जवाफमा HTML कोड छ भने: हेर्ने र डाउनलोड गर्ने बटन
+  const htmlCode = (data.reply.match(/```html\s*([\s\S]*?)```/i) || [])[1];
+  if (htmlCode && /<(html|body|div|script|style)/i.test(htmlCode)) {
+    lastHtml = htmlCode;
+    const frame = document.createElement("iframe");
+    frame.className = "site"; frame.sandbox = "allow-scripts allow-forms allow-modals"; frame.srcdoc = htmlCode;
+    d.classList.add("wide"); d.appendChild(frame);
+    const url = URL.createObjectURL(new Blob([htmlCode], { type: "text/html" }));
+    items.unshift(
+      btn("⛶ पूरा स्क्रिन", () => window.open(url, "_blank")),
+      link("⬇️ HTML डाउनलोड", url, `gpt-website-${stamp()}.html`)
+    );
+  } else if (data.reply.length > 60) {
+    // जवाफलाई सिधै भिडियो स्क्रिप्ट बनाउने
+    items.push(btn("🎬 यसबाट भिडियो", () => {
+      $("vScript").value = cleanScript(data.reply.replace(/```[\s\S]*?```/g, " ").replace(/[*#>`]/g, ""));
+      setMode("video");
+      $("vStyle").querySelector('[data-v="hype"]')?.click();
+      window.scrollTo(0, 0);
+    }));
+  }
+  actions(d, ...items);
   history.push({ role: "user", text: text || "[फोटो पठाइयो]" }, { role: "model", text: data.reply });
   if (autoSpeak) speak(data.reply, d);
   scrollDown();
@@ -555,6 +578,8 @@ function segInit(id, key, onChange) {
 segInit("vStyle", "style", v => {
   $("vStyleHint").textContent = v === "explainer"
     ? "सेतो पृष्ठभूमि, शब्द-शब्द आउने सबटाइटल, Step कार्ड। फोटो नभए पनि बन्छ। स्क्रिप्टमा *शब्द* लेखे त्यो शब्द हरियो highlight हुन्छ।"
+    : v === "hype"
+    ? "पोस्टर/फोटो zoom हुँदै आउँछ, धमाका + स्क्रिन हल्लिन्छ, स्क्रिप्टका लाइन ठूला रंगीन बक्समा उफ्रिँदै आउँछन्। हरेक लाइन छुट्टै पङ्क्तिमा लेख्नुहोस्। अन्त्यमा 'कमेन्ट गर्नुहोस् / Follow' आफैँ आउँछ।"
     : "फोटो पूरै स्क्रिनमा, तल सबटाइटल।";
 });
 segInit("vVoiceSrc", "voiceSrc", v => {
@@ -748,6 +773,133 @@ function subtitleChunks(text) {
   let acc = 0;
   return out.map(s => { const from = acc / total; acc += s.length; return { text: s, from, to: acc / total }; });
 }
+// ---------- 🔥 बबाल पोस्टर शैली ----------
+// स्क्रिप्टलाई छोटा "पन्च" लाइनमा टुक्र्याउने
+function hypeLines(text) {
+  const clean = text.replace(/\[[^\]]*\]/g, " ");
+  const out = [];
+  for (const para of clean.split(/\n+/)) {
+    for (const sen of para.split(/(?<=[।!?])\s+/)) {
+      const w = sen.trim().split(/\s+/).filter(Boolean);
+      if (!w.length) continue;
+      const parts = Math.ceil(w.length / 7), per = Math.ceil(w.length / parts);
+      for (let i = 0; i < w.length; i += per) out.push(w.slice(i, i + per).join(" "));
+    }
+  }
+  const wt = out.map(l => l.replace(/\*/g, "").length + 6), total = wt.reduce((a, b) => a + b, 0) || 1;
+  let acc = 0;
+  return out.map((t, i) => { const from = acc / total; acc += wt[i]; return { text: t, from, to: acc / total }; });
+}
+function easeBack(t) { t = Math.min(1, Math.max(0, t)); const k = 1.9; return 1 + (k + 1) * Math.pow(t - 1, 3) + k * Math.pow(t - 1, 2); }
+const HYPE_BOX = [["#ffd400", "#111"], ["#e11d2a", "#fff"], ["#ffffff", "#111"]];
+// एउटा लाइन, उफ्रिँदै आउने रंगीन बक्समा (*शब्द* = पहेँलो/रातो highlight)
+function hypePop(c, text, y, size, age, col) {
+  const W = c.canvas.width, [bg, fg] = col;
+  const s = 0.35 + 0.65 * easeBack(age / 0.32), rot = (1 - Math.min(1, age / 0.32)) * -0.08;
+  c.save(); c.translate(W / 2, y); c.rotate(rot); c.scale(s, s);
+  c.font = `800 ${size}px "Noto Sans Devanagari", "Mukta", sans-serif`;
+  c.textAlign = "center"; c.textBaseline = "middle";
+  const plain = text.replace(/\*/g, "");
+  const lines = wrapLines(c, plain, W * 0.8), lh = size * 1.32;
+  const bw = Math.min(W * 0.94, Math.max(...lines.map(l => c.measureText(l).width)) + size * 1.1), bh = lines.length * lh + size * 0.55;
+  c.fillStyle = "rgba(0,0,0,.55)"; rr(c, -bw / 2 + 8, -bh / 2 + 10, bw, bh, 22); c.fill();
+  c.fillStyle = bg; rr(c, -bw / 2, -bh / 2, bw, bh, 22); c.fill();
+  const hi = new Set((text.match(/\*([^*]+)\*/g) || []).flatMap(m => m.replace(/\*/g, "").split(/\s+/).map(x => x.replace(/[!?,।.]+$/, ""))));
+  lines.forEach((l, i) => {
+    const ly = -bh / 2 + size * 0.275 + lh * i + lh / 2;
+    if (!hi.size) { c.fillStyle = fg; c.fillText(l, 0, ly); return; }
+    const ws = l.split(" "), sp = c.measureText(" ").width;
+    let x = -c.measureText(l).width / 2; c.textAlign = "left";
+    ws.forEach(w => { c.fillStyle = hi.has(w.replace(/[!?,।.]+$/, "")) ? (bg === "#e11d2a" ? "#ffd400" : "#e11d2a") : fg; c.fillText(w, x, ly); x += c.measureText(w).width + sp; });
+    c.textAlign = "center";
+  });
+  c.restore();
+}
+function hypeBrand(c, handle, title, p) {
+  const W = c.canvas.width;
+  c.font = '800 26px "Noto Sans Devanagari", "Mukta", sans-serif';
+  const label = handle || title || "";
+  if (label) {
+    const w = c.measureText(label).width + 44;
+    c.fillStyle = "#ffd400"; rr(c, 24, 24, w, 50, 25); c.fill();
+    c.fillStyle = "#111"; c.textAlign = "left"; c.textBaseline = "middle"; c.fillText(label, 46, 50);
+  }
+  c.fillStyle = "rgba(255,255,255,.25)"; rr(c, 24, 88, W - 48, 8, 4); c.fill();
+  c.fillStyle = "#ffd400"; rr(c, 24, 88, (W - 48) * Math.min(1, p), 8, 4); c.fill();
+}
+// फोटो: पछाडि धमिलो, अगाडि पूरै फोटो zoom हुँदै
+function hypePhoto(c, el, local, seg, enter) {
+  const W = c.canvas.width, H = c.canvas.height;
+  const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
+  if (!w || !h) return;
+  c.save();
+  if ("filter" in c) c.filter = "blur(22px) brightness(.45)";
+  const sc = Math.max(W / w, H / h) * 1.15;
+  c.drawImage(el, (W - w * sc) / 2, (H - h * sc) / 2, w * sc, h * sc);
+  c.restore();
+  const z = 1 + 0.07 * (local / seg), area = H * 0.66, top = 120;
+  const s = Math.min(W / w, area / h) * z;
+  const slide = (1 - ease(enter)) * W * 0.6;
+  c.drawImage(el, (W - w * s) / 2 + slide, top + (area - h * s) / 2, w * s, h * s);
+}
+function drawHype(c, o) {
+  const { t, D, els, lines, span, title, handle, subs, hits } = o;
+  const W = c.canvas.width, H = c.canvas.height;
+  // स्क्रिन हल्लाउने
+  let shake = 0; for (const h of hits) { const a = t - h; if (a >= 0 && a < 0.35) shake = Math.max(shake, 1 - a / 0.35); }
+  c.save();
+  if (shake) c.translate((Math.random() - 0.5) * 26 * shake, (Math.random() - 0.5) * 26 * shake);
+  c.fillStyle = "#0b0b0b"; c.fillRect(-30, -30, W + 60, H + 60);
+  const n = els.length;
+  if (n) {
+    const seg = span / n, i = Math.min(n - 1, Math.floor(Math.max(0, t) / seg)), local = Math.max(0, t) - i * seg;
+    hypePhoto(c, els[i], local, seg, local / 0.35);
+  } else {
+    const g = c.createRadialGradient(W / 2, H * 0.4, 50, W / 2, H * 0.4, H * 0.8);
+    g.addColorStop(0, "#7f1d1d"); g.addColorStop(1, "#0b0b0b"); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
+  // तल अँध्यारो (लेख प्रस्ट देखियोस्)
+  const g2 = c.createLinearGradient(0, H * 0.55, 0, H); g2.addColorStop(0, "rgba(0,0,0,0)"); g2.addColorStop(1, "rgba(0,0,0,.85)");
+  c.fillStyle = g2; c.fillRect(0, H * 0.55, W, H * 0.45);
+  const st = t - 0.2;
+  if (st < span) {
+    if (title && st < 3.5) hypePop(c, title, 175, 46, Math.max(0, t - 0.1), ["#e11d2a", "#fff"]);
+    if (subs) {
+      const k = lines.findIndex(l => st >= l.from * span && st < l.to * span);
+      if (k >= 0) hypePop(c, lines[k].text, H * 0.82, 50, st - lines[k].from * span, HYPE_BOX[k % 3]);
+    }
+  } else {
+    // अन्त्य: कमेन्ट + Follow
+    const a = st - span;
+    c.fillStyle = `rgba(0,0,0,${Math.min(0.55, a * 1.5)})`; c.fillRect(0, 0, W, H);
+    hypePop(c, "तपाईंको विचार के छ? 🤔", H * 0.36, 52, a, HYPE_BOX[0]);
+    if (a > 0.5) hypePop(c, "कमेन्टमा लेख्नुहोस् 👇", H * 0.5, 46, a - 0.5, HYPE_BOX[1]);
+    if (a > 1.0) hypePop(c, "Follow गर्नुहोस् 🔔", H * 0.64, 42, a - 1.0, HYPE_BOX[2]);
+  }
+  hypeBrand(c, handle, title, t / D);
+  c.restore();
+  // सेतो फ्ल्यास
+  for (const h of hits) { const a = t - h; if (a >= 0 && a < 0.2) { c.fillStyle = `rgba(255,255,255,${0.75 * (1 - a / 0.2)})`; c.fillRect(0, 0, W, H); } }
+}
+// धमाका + whoosh आवाज
+function scheduleHits(ctx, out, t0, times) {
+  const nb = ctx.createBuffer(1, ctx.sampleRate * 0.6, ctx.sampleRate), d = nb.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  for (const h of times) {
+    const t = t0 + h;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(32, t + 1.2);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1.0, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    o.connect(g).connect(out); o.start(t); o.stop(t + 1.5);
+    if (h > 0.4) {
+      const s = ctx.createBufferSource(); s.buffer = nb;
+      const f = ctx.createBiquadFilter(); f.type = "bandpass"; f.Q.value = 1.2;
+      f.frequency.setValueAtTime(400, t - 0.45); f.frequency.exponentialRampToValueAtTime(3000, t);
+      const g2 = ctx.createGain(); g2.gain.setValueAtTime(0.0001, t - 0.45); g2.gain.exponentialRampToValueAtTime(0.35, t - 0.05); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+      s.connect(f).connect(g2).connect(out); s.start(t - 0.45); s.stop(t + 0.15);
+    }
+  }
+}
 // ---------- सेतो explainer शैली ----------
 const LIME = "#d4ff3a", INK = "#111111";
 // स्क्रिप्टलाई शब्द र वाक्यमा टुक्र्याउने, हरेक शब्दको समय (०–१) अनुमान गर्ने
@@ -896,7 +1048,8 @@ function pickMime() {
 // ---------- भिडियो बनाउने ----------
 $("vRender").onclick = async () => {
   if (V.busy) return;
-  if (!V.items.length && V.style !== "explainer") return alert("कम्तीमा एउटा फोटो वा क्लिप थप्नुहोस्। (📝 सेतो explainer शैलीमा फोटोबिना पनि बन्छ।)");
+  if (V.style === "hype" && !V.items.length && !$("vScript").value.trim()) return alert("फोटो वा स्क्रिप्ट मध्ये एउटा चाहिन्छ।");
+  if (!V.items.length && V.style === "photo") return alert("कम्तीमा एउटा फोटो वा क्लिप थप्नुहोस्। (📝 सेतो explainer शैलीमा फोटोबिना पनि बन्छ।)");
   if (V.style === "explainer" && !V.items.length && !$("vScript").value.trim()) return alert("फोटो वा स्क्रिप्ट मध्ये एउटा चाहिन्छ।");
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return alert("यो browser मा भिडियो बनाउन मिल्दैन। Chrome प्रयोग गर्नुहोस्।");
   if (V.voiceSrc !== "none" && !V.voiceBuf && !confirm("आवाज बनाइएको छैन। आवाजबिनै भिडियो बनाउने?")) return;
@@ -918,7 +1071,11 @@ $("vRender").onclick = async () => {
     let voice = null;
     if (V.voiceSrc !== "none" && V.voiceBuf) voice = await actx.decodeAudioData(V.voiceBuf.slice(0));
     const scriptWords = $("vScript").value.replace(/\[[^\]]*\]/g, " ").trim().split(/\s+/).filter(Boolean).length;
-    const D = voice ? voice.duration + 0.8 : Math.max(V.items.length * 3, V.style === "explainer" ? scriptWords * 0.45 + 1 : 3, 3);
+    const hype = V.style === "hype", hLines = hype ? hypeLines($("vScript").value) : [];
+    const hSpan = voice ? voice.duration + 0.4 : Math.max(V.items.length * 3, scriptWords * 0.45 + 1, 4);
+    const D = hype ? hSpan + 3.2 : voice ? voice.duration + 0.8 : Math.max(V.items.length * 3, V.style === "explainer" ? scriptWords * 0.45 + 1 : 3, 3);
+    const hHits = [];
+    if (hype) { const n = Math.max(1, V.items.length); for (let i = 0; i < n; i++) hHits.push(i * hSpan / n); hHits.push(hSpan + 0.2); }
 
     const t0 = actx.currentTime + 0.3;
     if (voice) { const s = actx.createBufferSource(); s.buffer = voice; s.connect(master); s.start(t0 + 0.2); }
@@ -933,6 +1090,7 @@ $("vRender").onclick = async () => {
       scheduleDhol(actx, mg, t0, D, Number($("vBpm").value));
     }
 
+    if (hype) { const hg = actx.createGain(); hg.gain.value = 0.55; hg.connect(master); scheduleHits(actx, hg, t0, hHits); }
     const subs = $("vSubs").checked ? subtitleChunks($("vScript").value) : [];
     const tl = wordTimeline($("vScript").value);
     const subSpan = voice ? voice.duration : D, title = $("vTitle").value.trim(), handle = $("vHandle").value.trim();
@@ -949,7 +1107,18 @@ $("vRender").onclick = async () => {
     const frame = () => {
       const t = actx.currentTime - t0;
       c.fillStyle = "#000"; c.fillRect(0, 0, canvas.width, canvas.height);
-      if (V.style === "explainer") {
+      if (hype) {
+        const n = els.length;
+        if (n) {
+          const i = Math.min(n - 1, Math.floor(Math.max(0, t) / (hSpan / n)));
+          if (i !== current) {
+            if (els[current]?.pause) els[current].pause();
+            if (els[i].play) { els[i].currentTime = 0; els[i].play().catch(() => {}); }
+            current = i;
+          }
+        }
+        drawHype(c, { t, D, els, lines: hLines, span: hSpan, title, handle, subs: $("vSubs").checked, hits: hHits });
+      } else if (V.style === "explainer") {
         const st = Math.max(0, t - 0.2), span = voice ? subSpan : D;
         const i = els.length ? Math.min(Math.floor(Math.max(0, t) / seg), els.length - 1) : -1;
         if (i >= 0 && i !== current) {
