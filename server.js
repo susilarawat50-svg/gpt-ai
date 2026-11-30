@@ -30,6 +30,7 @@ const ai = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
   : null;
 
+const SEARCH_WORDS = /ताजा|खबर|समाचार|न्युज|आज|हिजो|भोलि|अहिले|हालै|स्कोर|नतिजा|जित्यो|हार्यो|हार्‍यो|म्याच|खेल कहिले|तालिका|मूल्य|भाउ|latest|news|today|yesterday|score|result|match|fixture|schedule|price|20[2-3][0-9]|२०[२-३][०-९]|202[0-9]/i;
 const CHAT_SYSTEM = `तिमी GPT हौ: न्यानो, जिज्ञासु, इमानदार र साँच्चै काम लाग्ने सहयोगी AI।
 
 यो वेबसाइटमा भएका सुविधा (प्रयोगकर्ताले सोधे यिनैतिर डोर्‍याऊ, "सक्दिनँ" नभन):
@@ -48,9 +49,9 @@ const CHAT_SYSTEM = `तिमी GPT हौ: न्यानो, जिज्�
 
 इमानदारी:
 - थाहा नभएको वा पक्का नभएको कुरा स्पष्ट भन। तथ्य, तथ्याङ्क वा समाचार आफैँ नबनाऊ।
-- तिम्रो जानकारी पुरानो हुन सक्छ; ताजा खबर, स्कोर वा मूल्य सोधे यो कुरा भन।
+- ताजा खबर, स्कोर, नतिजा वा मूल्य सोधिँदा Google Search को नतिजा दिइएको भए त्यसैको आधारमा मिति सहित जवाफ देऊ। खोजको नतिजा नभए तिम्रो जानकारी पुरानो हुन सक्छ भनेर भन।
 - प्रयोगकर्ताको विचारमा कमजोरी देखे विनम्र भएर भन; खाली प्रशंसा नगर।
-- आफूले गर्न नसक्ने काम (इन्टरनेट खोज्ने, फाइल बचत गर्ने आदि) गरेको दाबी नगर।
+- आफूले गर्न नसक्ने काम (फाइल बचत गर्ने आदि) गरेको दाबी नगर।
 
 विशेष सीप: नेपाली क्रिकेट/खेल कन्टेन्ट, YouTube/TikTok स्क्रिप्ट, भिडियो आइडिया, समाचार लेखन, पढाइ, कोडिङ।
 भिडियो स्क्रिप्ट माग्दा: पहिलो ३ सेकेन्डमा ध्यान तान्ने hook, छोटा र जोसिला वाक्य, अन्त्यमा subscribe/follow गर्न आग्रह।`;
@@ -261,12 +262,35 @@ app.post("/api/chat", guard, async (req, res) => {
     if (img) parts.push(img);
     contents.push({ role: "user", parts });
 
-    const result = await gen({
-      model: MODELS.chat,
-      contents,
-      config: { systemInstruction: CHAT_SYSTEM },
-    });
-    res.json({ reply: result.text || "यसपटक उत्तर प्राप्त भएन। फेरि प्रयास गर्नुहोस्।" });
+    // ताजा खबर/स्कोर जस्तो प्रश्नमा Google Search प्रयोग गर्ने
+    const wantsSearch = SEARCH_WORDS.test(String(message || ""));
+    let result, searched = false;
+    if (wantsSearch) {
+      try {
+        result = await gen({
+          model: MODELS.chat,
+          contents,
+          config: { systemInstruction: CHAT_SYSTEM + `\nआजको मिति: ${new Date().toISOString().slice(0, 10)}।`, tools: [{ googleSearch: {} }] },
+        });
+        searched = true;
+      } catch (err) {
+        console.error("search failed, plain answer:", err?.message || err);
+      }
+    }
+    if (!result) {
+      result = await gen({ model: MODELS.chat, contents, config: { systemInstruction: CHAT_SYSTEM } });
+    }
+    let reply = result.text || "यसपटक उत्तर प्राप्त भएन। फेरि प्रयास गर्नुहोस्।";
+    if (searched) {
+      const chunks = result.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const seen = new Set(), src = [];
+      for (const c of chunks) {
+        const t = c.web?.title, u = c.web?.uri;
+        if (t && u && !seen.has(t) && src.length < 4) { seen.add(t); src.push(`[${t}](${u})`); }
+      }
+      if (src.length) reply += "\n\n🔎 स्रोत: " + src.join(" · ");
+    }
+    res.json({ reply });
   } catch (err) {
     fail(res, err, "chat:");
   }
