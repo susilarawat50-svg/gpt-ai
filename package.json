@@ -1,18 +1,14 @@
 {
-  "name": "gpt-ai-assistant",
+  "name": "rahasya-sansar-ai-image",
   "version": "1.0.0",
+  "private": true,
   "type": "module",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "engines": {
-    "node": ">=20"
-  },
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22" },
   "dependencies": {
     "@google/genai": "^1.30.0",
-    "dotenv": "^16.4.5",
-    "express": "^4.21.2",
-    "express-rate-limit": "^7.5.0"
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0"
   }
 }
